@@ -1,0 +1,117 @@
+<?xml version="1.0"?>
+<robot name="robotic_arm" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- Dimensions from the lab sheet, in metres -->
+  <xacro:property name="base_height" value="0.08"/>
+  <xacro:property name="l1_length" value="0.12"/>
+  <xacro:property name="l2_length" value="0.15"/>
+  <xacro:property name="l3_length" value="0.09"/>
+  <xacro:property name="ee_length" value="0.06"/>
+
+  <!-- Servo range: 0..180 degrees, centred on the joint zero -->
+  <xacro:property name="limit" value="${pi/2}"/>
+  <!-- The mechanical stops sit just outside it: a simulated joint that rests
+       exactly on its stop can get stuck there -->
+  <xacro:property name="stop_margin" value="0.05"/>
+
+  <!-- Filled in by the Gazebo launch file -->
+  <xacro:arg name="use_gazebo" default="false"/>
+  <xacro:arg name="controllers_file" default=""/>
+
+  <material name="dark"><color rgba="0.20 0.22 0.25 1"/></material>
+  <material name="orange"><color rgba="0.95 0.45 0.10 1"/></material>
+  <material name="blue"><color rgba="0.15 0.40 0.80 1"/></material>
+  <material name="green"><color rgba="0.15 0.65 0.40 1"/></material>
+  <material name="grey"><color rgba="0.65 0.67 0.70 1"/></material>
+
+  <!-- A box link that starts at its joint and extends along +z -->
+  <xacro:macro name="box_link" params="name size_x size_y length mass color">
+    <link name="${name}">
+      <visual>
+        <origin xyz="0 0 ${length/2}"/>
+        <geometry><box size="${size_x} ${size_y} ${length}"/></geometry>
+        <material name="${color}"/>
+      </visual>
+      <collision>
+        <origin xyz="0 0 ${length/2}"/>
+        <geometry><box size="${size_x} ${size_y} ${length}"/></geometry>
+      </collision>
+      <inertial>
+        <origin xyz="0 0 ${length/2}"/>
+        <mass value="${mass}"/>
+        <inertia ixx="${mass*(size_y*size_y + length*length)/12}" ixy="0" ixz="0"
+                 iyy="${mass*(size_x*size_x + length*length)/12}" iyz="0"
+                 izz="${mass*(size_x*size_x + size_y*size_y)/12}"/>
+      </inertial>
+    </link>
+  </xacro:macro>
+
+  <xacro:macro name="servo_joint" params="name parent child z axis">
+    <joint name="${name}" type="revolute">
+      <parent link="${parent}"/>
+      <child link="${child}"/>
+      <origin xyz="0 0 ${z}"/>
+      <axis xyz="${axis}"/>
+      <limit lower="${-limit - stop_margin}" upper="${limit + stop_margin}" effort="5.0" velocity="3.0"/>
+      <dynamics damping="0.05" friction="0.01"/>
+    </joint>
+  </xacro:macro>
+
+  <!-- Fixing base_link to "world" keeps the arm standing in Gazebo -->
+  <link name="world"/>
+  <joint name="world_joint" type="fixed">
+    <parent link="world"/>
+    <child link="base_link"/>
+  </joint>
+
+  <!-- base_link > joint1 > L1 > joint2 > L2 > joint3 > L3 > joint4 > end_effector -->
+  <xacro:box_link name="base_link" size_x="0.10" size_y="0.10" length="${base_height}" mass="0.60" color="dark"/>
+  <xacro:box_link name="L1" size_x="0.040" size_y="0.040" length="${l1_length}" mass="0.15" color="orange"/>
+  <xacro:box_link name="L2" size_x="0.030" size_y="0.030" length="${l2_length}" mass="0.12" color="blue"/>
+  <xacro:box_link name="L3" size_x="0.026" size_y="0.026" length="${l3_length}" mass="0.08" color="green"/>
+  <xacro:box_link name="end_effector" size_x="0.016" size_y="0.020" length="${ee_length}" mass="0.04" color="grey"/>
+
+  <!-- joint1 turns the arm about the vertical; the others bend it forward (+) or back (-) -->
+  <xacro:servo_joint name="joint1" parent="base_link" child="L1" z="${base_height}" axis="0 0 1"/>
+  <xacro:servo_joint name="joint2" parent="L1" child="L2" z="${l1_length}" axis="0 1 0"/>
+  <xacro:servo_joint name="joint3" parent="L2" child="L3" z="${l2_length}" axis="0 1 0"/>
+  <xacro:servo_joint name="joint4" parent="L3" child="end_effector" z="${l3_length}" axis="0 1 0"/>
+
+  <!-- Frame at the very tip of the end effector -->
+  <link name="tool_tip"/>
+  <joint name="tool_tip_joint" type="fixed">
+    <parent link="end_effector"/>
+    <child link="tool_tip"/>
+    <origin xyz="0 0 ${ee_length}"/>
+  </joint>
+
+  <!-- Gazebo control -->
+  <xacro:if value="$(arg use_gazebo)">
+    <xacro:macro name="controlled_joint" params="name lower upper">
+      <joint name="${name}">
+        <command_interface name="position">
+          <param name="min">${lower}</param>
+          <param name="max">${upper}</param>
+        </command_interface>
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+    </xacro:macro>
+
+    <ros2_control name="gazebo_arm" type="system">
+      <hardware>
+        <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+      </hardware>
+      <xacro:controlled_joint name="joint1" lower="${-limit}" upper="${limit}"/>
+      <xacro:controlled_joint name="joint2" lower="${-limit}" upper="${limit}"/>
+      <xacro:controlled_joint name="joint3" lower="${-limit}" upper="${limit}"/>
+      <xacro:controlled_joint name="joint4" lower="${-limit}" upper="${limit}"/>
+    </ros2_control>
+
+    <gazebo>
+      <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+        <parameters>$(arg controllers_file)</parameters>
+      </plugin>
+    </gazebo>
+  </xacro:if>
+</robot>
